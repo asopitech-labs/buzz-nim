@@ -1,8 +1,9 @@
 name: Signed macOS Canary
 
 # Produces a signed and notarized Apple Silicon DMG from main without creating
-# a tag, GitHub Release, or auto-updater artifact. The DMG is available only as
-# a short-lived GitHub Actions artifact for explicit testing.
+# creating a versioned tag or auto-updater release. The DMG is published
+# as a per-run draft GitHub Release for explicit testing
+# (artifact uploads are banned in this fork).
 on:
   workflow_dispatch:
 
@@ -16,7 +17,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 60
     permissions:
-      contents: read
+      contents: write   # publish the canary draft release
       id-token: write # required by block/apple-codesign-action for OIDC
     steps:
       - name: Require main
@@ -224,13 +225,20 @@ jobs:
           echo "path=$RUNNER_TEMP/$NAME" >> "$GITHUB_OUTPUT"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
 
-      - name: Upload signed canary
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: buzz-macos-canary-${{ github.sha }}
-          path: ${{ steps.artifact.outputs.path }}
-          if-no-files-found: error
-          retention-days: 7
+      - name: Publish signed canary as draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DMG: ${{ steps.artifact.outputs.path }}
+        run: |
+          set -euo pipefail
+          # Artifact uploads are banned in this fork (owner order 2026-12-21). The canary is published as a per-run draft release for
+          # explicit testing; delete the draft after pickup.
+          tag="canary-macos-${GITHUB_RUN_ID}"
+          for f in "$DMG"; do test -f "$f"; done
+          gh release create "$tag" --draft --target "$GITHUB_SHA" \
+            --title "Buzz macos canary ${GITHUB_RUN_ID}" \
+            --notes "Canary build from ${GITHUB_SHA} (run ${GITHUB_RUN_ID}); delete after pickup." \
+            "$DMG"
 
       - name: Measure release Cargo cache inputs
         if: always()
