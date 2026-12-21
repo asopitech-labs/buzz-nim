@@ -100,12 +100,11 @@ jobs:
             ~/.cache/huggingface/hub
           key: mesh-lifecycle-${{ runner.os }}-smollm2-135m-${{ hashFiles('Cargo.lock') }}
 
-      - name: Upload relay + harness logs
+      - name: Print relay + harness logs
         if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: mesh-lifecycle-logs
-          path: |
-            /tmp/buzz-relay.log
-            /tmp/mesh-lifecycle-harness.log
-          if-no-files-found: ignore
+        run: |
+          # Artifact uploads are banned in this fork (owner order 2026-12-21); logs go to the job log instead.
+          echo "===== /tmp/buzz-relay.log"
+          tail -n 200 /tmp/buzz-relay.log || true
+          echo "===== /tmp/mesh-lifecycle-harness.log"
+          tail -n 200 /tmp/mesh-lifecycle-harness.log || true
