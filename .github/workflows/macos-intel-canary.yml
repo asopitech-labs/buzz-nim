@@ -15,6 +15,8 @@ jobs:
     if: github.repository == 'block/buzz'
     runs-on: macos-latest
     timeout-minutes: 60
+    permissions:
+      contents: write   # publish the canary draft release
     env:
       TARGET: x86_64-apple-darwin
     steps:
@@ -101,13 +103,20 @@ jobs:
           [[ -n "$DMG" ]] || { echo "::error::No Intel DMG found"; exit 1; }
           echo "dmg=$DMG" >> "$GITHUB_OUTPUT"
 
-      - name: Upload Intel canary
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: buzz-macos-intel-canary-${{ github.sha }}
-          path: ${{ steps.artifact.outputs.dmg }}
-          if-no-files-found: error
-          retention-days: 7
+      - name: Publish Intel canary as draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DMG: ${{ steps.artifact.outputs.dmg }}
+        run: |
+          set -euo pipefail
+          # Artifact uploads are banned in this fork (owner order 2026-12-21). The canary is published as a per-run draft release for
+          # explicit testing; delete the draft after pickup.
+          tag="canary-macos-intel-${GITHUB_RUN_ID}"
+          for f in "$DMG"; do test -f "$f"; done
+          gh release create "$tag" --draft --target "$GITHUB_SHA" \
+            --title "Buzz macos-intel canary ${GITHUB_RUN_ID}" \
+            --notes "Canary build from ${GITHUB_SHA} (run ${GITHUB_RUN_ID}); delete after pickup." \
+            "$DMG"
 
       - name: Measure release Cargo cache inputs
         if: always()
