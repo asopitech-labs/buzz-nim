@@ -150,11 +150,22 @@ jobs:
           TITLE="Sprig (rolling)"
           NOTES="Rolling Linux build of Sprig (all-in-one buzz-acp + buzz-agent + buzz-dev-mcp), tracking \`main\` (\`${SHA}\`)."
 
-          gh release edit "$TAG" \
-            --prerelease \
-            --title "$TITLE" \
-            --notes "$NOTES"
-          gh release upload "$TAG" dist/* --clobber
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" \
+              --prerelease \
+              --title "$TITLE" \
+              --notes "$NOTES"
+            gh release upload "$TAG" dist/* --clobber
+          else
+            # First rolling publish in this fork: sprig-latest does not
+            # exist yet, so create it instead of editing.
+            gh release create "$TAG" \
+              --prerelease \
+              --target "$SHA" \
+              --title "$TITLE" \
+              --notes "$NOTES" \
+              dist/*
+          fi
 
       - name: Delete staging draft release
         env:
