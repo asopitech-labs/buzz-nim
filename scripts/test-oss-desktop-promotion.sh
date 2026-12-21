@@ -11,8 +11,8 @@ release="$root/.github/workflows/release.yml"
 grep -Fq 'cp latest.json staged/updater-manifest.json' "$release"
 # Artifact uploads are banned in this fork: platform jobs stage into a
 # per-run draft, and exactly one upload targets the versioned release.
-[[ "" -eq 1 ]]
-[[ "" -eq 4 ]]
+[[ "$(grep -c 'gh release upload "desktop-v${VERSION}"' "$release")" -eq 1 ]]
+[[ "$(grep -c 'gh release upload "desktop-v${VERSION}-staging-${GITHUB_RUN_ID}"' "$release")" -eq 4 ]]
 ! grep -Fq 'gh release upload buzz-desktop-latest' "$release"
 
 grep -Fq 'workflow_dispatch:' "$workflow"
