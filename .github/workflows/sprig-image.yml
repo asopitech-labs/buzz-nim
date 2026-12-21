@@ -46,6 +46,10 @@ concurrency:
 permissions: {}
 
 env:
+  # Artifact uploads are banned in this fork (owner order 2026-12-21);
+  # build-push-action otherwise uploads a .dockerbuild build-record
+  # artifact after every build. The job summary stays.
+  DOCKER_BUILD_RECORD_UPLOAD: "false"
   # Single source of truth for the image name; override with the
   # GHCR_SPRIG_IMAGE repo variable (same pattern as docker.yml).
   IMAGE_NAME: ${{ vars.GHCR_SPRIG_IMAGE != '' && vars.GHCR_SPRIG_IMAGE || 'ghcr.io/block/buzz-sprig' }}
