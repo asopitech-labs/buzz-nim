@@ -402,7 +402,7 @@ jobs:
           test -f target/ci/buzz-relay
           test -f target/ci/git-credential-nostr
           test -f target/ci/backend-integration-tests.tar.zst
-          export GIT_INDEX_FILE="$(mktemp)"
+          export GIT_INDEX_FILE="$(mktemp -u)"  # git rejects an empty index file
           git --work-tree=target/ci add -f -- buzz-relay git-credential-nostr backend-integration-tests.tar.zst
           tree="$(git write-tree)"
           commit="$(git commit-tree "$tree" -m "ci relay binaries for run ${GITHUB_RUN_ID}")"
