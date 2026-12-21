@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: read
+      contents: write   # create the staging draft release
     outputs:
       version: ${{ steps.version.outputs.version }}
       source_sha: ${{ steps.source.outputs.source_sha }}
@@ -49,6 +49,23 @@ jobs:
           scripts/verify-release-ref.sh desktop-v "$VERSION"
           echo "source_sha=$(git rev-parse 'HEAD^{commit}')" >> "$GITHUB_OUTPUT"
 
+      - name: Create staging draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          SOURCE_SHA: ${{ steps.source.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          # Artifact uploads are banned in this fork (owner order 2026-12-21). The four platform jobs stage their files in
+          # this per-run draft release; assemble-manifest consumes it and
+          # deletes it after publishing the versioned release.
+          tag="desktop-v${VERSION}-staging-${GITHUB_RUN_ID}"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --draft --target "$SOURCE_SHA" \
+              --title "Buzz Desktop staging ${GITHUB_RUN_ID}" \
+              --notes "Staging hand-over for desktop-v${VERSION} run ${GITHUB_RUN_ID}; deleted by assemble-manifest."
+          fi
+
   release:
     name: Release
     if: github.repository == 'block/buzz'
@@ -56,7 +73,7 @@ jobs:
     needs: setup
     timeout-minutes: 60
     permissions:
-      contents: read
+      contents: write   # stage files in the staging draft release
       id-token: write # required by block/apple-codesign-action for OIDC
     outputs:
       archive_name: ${{ steps.artifacts.outputs.archive_name }}
@@ -252,15 +269,20 @@ jobs:
         env:
           SIG_PATH: ${{ steps.artifacts.outputs.sig }}
 
-      - name: Stage Apple Silicon release artifacts
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: desktop-release-macos-arm64
-          if-no-files-found: error
-          path: |
-            ${{ steps.artifacts.outputs.dmg }}
-            ${{ steps.artifacts.outputs.archive }}
-            ${{ steps.artifacts.outputs.sig }}
+      - name: Stage Apple Silicon release files in staging draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.setup.outputs.version }}
+          DMG: ${{ steps.artifacts.outputs.dmg }}
+          ARCHIVE: ${{ steps.artifacts.outputs.archive }}
+          SIG: ${{ steps.artifacts.outputs.sig }}
+        run: |
+          set -euo pipefail
+          # Artifact uploads are banned in this fork (owner order 2026-12-21). Platform files are staged in the per-run draft release
+          # created by the setup job; assemble-manifest consumes and
+          # deletes it.
+          for f in "$DMG" "$ARCHIVE" "$SIG"; do test -f "$f"; done
+          gh release upload "desktop-v${VERSION}-staging-${GITHUB_RUN_ID}" "$DMG" "$ARCHIVE" "$SIG" --clobber
 
   release-macos-x64:
     name: Release macOS (Intel)
@@ -269,7 +291,7 @@ jobs:
     needs: setup
     timeout-minutes: 60
     permissions:
-      contents: read
+      contents: write   # stage files in the staging draft release
       id-token: write # required by block/apple-codesign-action for OIDC
     outputs:
       archive_name: ${{ steps.artifacts.outputs.archive_name }}
@@ -413,15 +435,20 @@ jobs:
         env:
           SIG_PATH: ${{ steps.artifacts.outputs.sig }}
 
-      - name: Stage Intel macOS release artifacts
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: desktop-release-macos-x64
-          if-no-files-found: error
-          path: |
-            ${{ steps.unsigned.outputs.dmg }}
-            ${{ steps.artifacts.outputs.archive }}
-            ${{ steps.artifacts.outputs.sig }}
+      - name: Stage Intel macOS release files in staging draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.setup.outputs.version }}
+          DMG: ${{ steps.unsigned.outputs.dmg }}
+          ARCHIVE: ${{ steps.artifacts.outputs.archive }}
+          SIG: ${{ steps.artifacts.outputs.sig }}
+        run: |
+          set -euo pipefail
+          # Artifact uploads are banned in this fork (owner order 2026-12-21). Platform files are staged in the per-run draft release
+          # created by the setup job; assemble-manifest consumes and
+          # deletes it.
+          for f in "$DMG" "$ARCHIVE" "$SIG"; do test -f "$f"; done
+          gh release upload "desktop-v${VERSION}-staging-${GITHUB_RUN_ID}" "$DMG" "$ARCHIVE" "$SIG" --clobber
 
   release-linux:
     name: Release Linux
@@ -432,7 +459,7 @@ jobs:
     needs: setup
     timeout-minutes: 60
     permissions:
-      contents: read
+      contents: write   # stage files in the staging draft release
     env:
       # AppImage tools (linuxdeploy, appimagetool) are themselves AppImages.
       # Containers lack FUSE, so we must use the extract-and-run fallback.
@@ -468,6 +495,7 @@ jobs:
             curl \
             desktop-file-utils \
             file \
+            gh \
             git \
             libasound2-dev \
             libayatana-appindicator3-dev \
@@ -641,16 +669,21 @@ jobs:
           SIG_PATH: ${{ steps.linux-artifacts.outputs.sig }}
 
       # NOTE: .deb is NOT auto-updatable (Tauri updater constraint — only AppImage supports it on Linux)
-      - name: Stage Linux release artifacts
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: desktop-release-linux-x64
-          if-no-files-found: error
-          path: |
-            ${{ steps.linux-artifacts.outputs.deb }}
-            ${{ steps.linux-artifacts.outputs.appimage }}
-            ${{ steps.linux-artifacts.outputs.archive }}
-            ${{ steps.linux-artifacts.outputs.sig }}
+      - name: Stage Linux release files in staging draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.setup.outputs.version }}
+          DEB: ${{ steps.linux-artifacts.outputs.deb }}
+          APPIMAGE: ${{ steps.linux-artifacts.outputs.appimage }}
+          ARCHIVE: ${{ steps.linux-artifacts.outputs.archive }}
+          SIG: ${{ steps.linux-artifacts.outputs.sig }}
+        run: |
+          set -euo pipefail
+          # Artifact uploads are banned in this fork (owner order 2026-12-21). Platform files are staged in the per-run draft release
+          # created by the setup job; assemble-manifest consumes and
+          # deletes it.
+          for f in "$DEB" "$APPIMAGE" "$ARCHIVE" "$SIG"; do test -f "$f"; done
+          gh release upload "desktop-v${VERSION}-staging-${GITHUB_RUN_ID}" "$DEB" "$APPIMAGE" "$ARCHIVE" "$SIG" --clobber
 
   release-windows:
     name: Release Windows
@@ -658,7 +691,7 @@ jobs:
     needs: setup
     timeout-minutes: 60
     permissions:
-      contents: read
+      contents: write   # stage files in the staging draft release
     outputs:
       archive_name: ${{ steps.artifacts.outputs.archive_name }}
       sig: ${{ steps.read-sig.outputs.sig }}
@@ -766,14 +799,19 @@ jobs:
         env:
           SIG_PATH: ${{ steps.artifacts.outputs.sig }}
 
-      - name: Stage Windows release artifacts
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: desktop-release-windows-x64
-          if-no-files-found: error
-          path: |
-            ${{ steps.artifacts.outputs.exe }}
-            ${{ steps.artifacts.outputs.sig }}
+      - name: Stage Windows release files in staging draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.setup.outputs.version }}
+          EXE: ${{ steps.artifacts.outputs.exe }}
+          SIG: ${{ steps.artifacts.outputs.sig }}
+        run: |
+          set -euo pipefail
+          # Artifact uploads are banned in this fork (owner order 2026-12-21). Platform files are staged in the per-run draft release
+          # created by the setup job; assemble-manifest consumes and
+          # deletes it.
+          for f in "$EXE" "$SIG"; do test -f "$f"; done
+          gh release upload "desktop-v${VERSION}-staging-${GITHUB_RUN_ID}" "$EXE" "$SIG" --clobber
 
   assemble-manifest:
     name: Assemble multi-platform latest.json
@@ -804,24 +842,12 @@ jobs:
       - name: Verify tag-bound release source
         run: scripts/verify-release-ref.sh desktop-v "$VERSION"
 
-      - name: Download staged release artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          pattern: desktop-release-*
-          path: staged-by-platform
-
-      - name: Flatten staged artifacts without basename collisions
+      - name: Download staged release files
         run: |
           set -euo pipefail
           mkdir staged
-          while IFS= read -r -d '' file; do
-            name="$(basename "$file")"
-            [[ ! -e "staged/$name" ]] || {
-              echo "::error::release artifact basename collision: $name"
-              exit 1
-            }
-            cp "$file" "staged/$name"
-          done < <(find staged-by-platform -type f -print0)
+          gh release download "desktop-v${VERSION}-staging-${GITHUB_RUN_ID}" --dir staged
+          test -n "$(find staged -type f -print -quit)"
 
       - name: Write signature files
         env:
@@ -947,3 +973,6 @@ jobs:
       - name: Publish complete versioned release
         if: env.already_published != 'true'
         run: gh release edit "desktop-v${VERSION}" --draft=false
+
+      - name: Delete staging draft release
+        run: gh release delete "desktop-v${VERSION}-staging-${GITHUB_RUN_ID}" --cleanup-tag --yes || true

@@ -1,8 +1,9 @@
 name: Windows Canary
 
 # Produces an unsigned Windows NSIS installer from main without creating
-# a tag, GitHub Release, or auto-updater artifact. The installer is available
-# only as a short-lived GitHub Actions artifact for explicit testing.
+# creating a versioned tag or auto-updater release. The installer is
+# published as a per-run draft GitHub Release for explicit testing
+# (artifact uploads are banned in this fork).
 #
 # Design notes vs. signed-macos-canary.yml:
 #   - No mesh-llm: release-windows doesn't build it.
@@ -20,7 +21,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
-      contents: read
+      contents: write   # publish the canary draft release
     env:
       TARGET: x86_64-pc-windows-msvc
     steps:
@@ -163,13 +164,21 @@ jobs:
           fi
           echo "exe=$EXE" >> "$GITHUB_OUTPUT"
 
-      - name: Upload Windows canary installer
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: buzz-windows-canary-${{ github.sha }}
-          path: ${{ steps.artifact.outputs.exe }}
-          if-no-files-found: error
-          retention-days: 7
+      - name: Publish Windows canary installer as draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXE: ${{ steps.artifact.outputs.exe }}
+        run: |
+          set -euo pipefail
+          # Artifact uploads are banned in this fork (owner order 2026-12-21). The canary is published as a per-run draft release for
+          # explicit testing; delete the draft after pickup.
+          tag="canary-windows-${GITHUB_RUN_ID}"
+          for f in "$EXE"; do test -f "$f"; done
+          gh release create "$tag" --draft --target "$GITHUB_SHA" \
+            --title "Buzz windows canary ${GITHUB_RUN_ID}" \
+            --notes "Canary build from ${GITHUB_SHA} (run ${GITHUB_RUN_ID}); delete after pickup." \
+            "$EXE"
 
       - name: Measure release Cargo cache inputs
         if: always()

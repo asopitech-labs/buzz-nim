@@ -1,8 +1,9 @@
 name: Linux Canary
 
 # Produces unsigned Linux .deb and .AppImage packages from main without
-# creating a tag, GitHub Release, or auto-updater artifact. Artifacts are
-# available as a short-lived GitHub Actions artifact for explicit testing.
+# creating a versioned tag or auto-updater release. Packages are
+# published as a per-run draft GitHub Release for explicit testing
+# (artifact uploads are banned in this fork).
 #
 # Design notes vs. signed-macos-canary.yml:
 #   - fix-appimage.sh is run without signing env vars; the script detects
@@ -24,7 +25,7 @@ jobs:
     container: ubuntu:24.04@sha256:561618e2c15bf2397621dd04f96926663a3b5616c189cf7e38db7e82f5c538ea
     timeout-minutes: 60
     permissions:
-      contents: read
+      contents: write   # publish the canary draft release
     env:
       # AppImage tools are themselves AppImages; containers lack FUSE so we
       # must use the extract-and-run fallback.
@@ -60,6 +61,7 @@ jobs:
             curl \
             desktop-file-utils \
             file \
+            gh \
             git \
             libasound2-dev \
             libayatana-appindicator3-dev \
@@ -254,12 +256,18 @@ jobs:
           fi
           echo "appimage=$APPIMAGE" >> "$GITHUB_OUTPUT"
 
-      - name: Upload Linux canary packages
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: buzz-linux-canary-${{ github.sha }}
-          path: |
-            ${{ steps.artifacts.outputs.deb }}
-            ${{ steps.artifacts.outputs.appimage }}
-          if-no-files-found: error
-          retention-days: 7
+      - name: Publish Linux canary packages as draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEB: ${{ steps.artifacts.outputs.deb }}
+          APPIMAGE: ${{ steps.artifacts.outputs.appimage }}
+        run: |
+          set -euo pipefail
+          # Artifact uploads are banned in this fork (owner order 2026-12-21). The canary is published as a per-run draft release for
+          # explicit testing; delete the draft after pickup.
+          tag="canary-linux-${GITHUB_RUN_ID}"
+          for f in "$DEB" "$APPIMAGE"; do test -f "$f"; done
+          gh release create "$tag" --draft --target "$GITHUB_SHA" \
+            --title "Buzz linux canary ${GITHUB_RUN_ID}" \
+            --notes "Canary build from ${GITHUB_SHA} (run ${GITHUB_RUN_ID}); delete after pickup." \
+            "$DEB" "$APPIMAGE"

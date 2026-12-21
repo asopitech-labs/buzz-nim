@@ -9,7 +9,10 @@ release="$root/.github/workflows/release.yml"
 # Pin the separation contract: tag builds retain the exact candidate but cannot
 # mutate the rolling updater release.
 grep -Fq 'cp latest.json staged/updater-manifest.json' "$release"
-[[ "$(grep -c 'gh release upload' "$release")" -eq 1 ]]
+# Artifact uploads are banned in this fork: platform jobs stage into a
+# per-run draft, and exactly one upload targets the versioned release.
+[[ "$(grep -c 'gh release upload "desktop-v${VERSION}"' "$release")" -eq 1 ]]
+[[ "$(grep -c 'gh release upload "desktop-v${VERSION}-staging-${GITHUB_RUN_ID}"' "$release")" -eq 4 ]]
 ! grep -Fq 'gh release upload buzz-desktop-latest' "$release"
 
 grep -Fq 'workflow_dispatch:' "$workflow"
