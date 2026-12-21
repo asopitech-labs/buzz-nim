@@ -12,12 +12,20 @@ grep -Fq '"refs/heads/main"' "$workflow"
 grep -Fq 'contents: read' "$workflow"
 grep -Fq 'id-token: write' "$workflow"
 grep -Fq 'block/apple-codesign-action@' "$workflow"
-grep -Fq 'actions/upload-artifact@' "$workflow"
-grep -Fq 'retention-days: 7' "$workflow"
 grep -Fq '"createUpdaterArtifacts": false' "$workflow"
+# Artifact uploads are banned in this fork (owner order 2026-12-21); the
+# canary DMG is published as a per-run DRAFT release instead. The boundary
+# that matters is unchanged: draft-only, canary-tagged, never the versioned
+# or updater release.
+grep -Fq 'tag="canary-macos-${GITHUB_RUN_ID}"' "$workflow"
+grep -Fq 'gh release create "$tag" --draft' "$workflow"
+if grep -Eq 'upload-artifact|download-artifact' "$workflow"; then
+  echo "signed canary workflow regained an artifact upload" >&2
+  exit 1
+fi
 
-if grep -Eq 'contents: write|gh release|buzz-desktop-latest|latest\.json|TAURI_SIGNING_PRIVATE_KEY|verify-release-ref\.sh|refs/tags/' "$workflow"; then
-  echo "signed canary workflow gained a release or publishing capability" >&2
+if grep -Eq 'gh release upload|gh release edit|--draft=false|buzz-desktop-latest|latest\.json|TAURI_SIGNING_PRIVATE_KEY|verify-release-ref\.sh|refs/tags/' "$workflow"; then
+  echo "signed canary workflow gained a publishing capability beyond the draft canary" >&2
   exit 1
 fi
 
