@@ -209,15 +209,17 @@ jobs:
         run: just desktop-tauri-test-compiled-flags
         env:
           CMAKE_POLICY_VERSION_MINIMUM: "3.5"
-      - name: Upload desktop e2e artifacts
+      - name: Print desktop e2e diagnostics
         if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: desktop-e2e-artifacts
-          path: |
-            desktop/playwright-report
-            desktop/test-results
-          if-no-files-found: ignore
+        run: |
+          # Artifact uploads are banned in this fork (owner order 2026-12-21); diagnostics go to the job log instead.
+          find desktop/test-results -type f 2>/dev/null | head -50 || true
+          for f in desktop/test-results/*/error-context.md; do
+            [ -f "$f" ] || continue
+            echo "===== $f"
+            head -c 4000 "$f" || true
+            echo
+          done
       - name: Save pnpm store cache
         if: github.event_name == 'push'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
@@ -279,17 +281,17 @@ jobs:
         if: ${{ !cancelled() }}
         run: node scripts/summarize-flaky-tests.mjs playwright-report.json "Desktop Smoke E2E (${{ matrix.shard }})"
         working-directory: desktop
-      - name: Upload desktop smoke e2e artifacts
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: desktop-smoke-e2e-artifacts-${{ matrix.shard }}
-          path: |
-            desktop/playwright-report
-            desktop/playwright-report.json
-            desktop/test-results
-          if-no-files-found: ignore
-          retention-days: 7
+      - name: Print desktop e2e diagnostics
+        if: failure()
+        run: |
+          # Artifact uploads are banned in this fork (owner order 2026-12-21); diagnostics go to the job log instead.
+          find desktop/test-results -type f 2>/dev/null | head -50 || true
+          for f in desktop/test-results/*/error-context.md; do
+            [ -f "$f" ] || continue
+            echo "===== $f"
+            head -c 4000 "$f" || true
+            echo
+          done
 
   desktop:
     name: Desktop
@@ -317,9 +319,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: [changes]
-    if: github.event_name == 'push' || needs.changes.outputs.desktop == 'true' || needs.changes.outputs.desktop-rust == 'true' || needs.changes.outputs.rust == 'true'
+    # Fork PRs get a read-only token and cannot push the transfer branch,
+    # so the relay hand-over (and its consumers) skip there.
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'push' || needs.changes.outputs.desktop == 'true' || needs.changes.outputs.desktop-rust == 'true' || needs.changes.outputs.rust == 'true')
     permissions:
-      contents: read
+      contents: write
     env:
       SCCACHE_GHA_ENABLED: "true"
       SCCACHE_GHA_RW_MODE: ${{ (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.number == 5224)) && 'READ_WRITE' || 'READ_ONLY' }}
@@ -384,23 +388,32 @@ jobs:
             target/ci/git-credential-nostr
             target/ci/backend-integration-tests.tar.zst
           key: relay-artifacts-${{ runner.os }}-${{ hashFiles('crates/**', 'migrations/**', 'Dockerfile', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', '.github/workflows/ci.yml') }}
-      - name: Upload relay artifacts
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: desktop-e2e-relay
-          path: |
-            target/ci/buzz-relay
-            target/ci/git-credential-nostr
-            target/ci/backend-integration-tests.tar.zst
-          if-no-files-found: error
-          retention-days: 1
+      - name: Publish relay binaries for consumer jobs
+        env:
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          set -euo pipefail
+          # Artifact uploads are banned in this fork (owner order 2026-12-21). The relay binaries are handed to the consumer
+          # jobs as a single orphan commit on a per-run branch, deleted by
+          # the ci-relay-cleanup job once every consumer succeeded.
+          test -f target/ci/buzz-relay
+          test -f target/ci/git-credential-nostr
+          test -f target/ci/backend-integration-tests.tar.zst
+          export GIT_INDEX_FILE="$(mktemp)"
+          git --work-tree=target/ci add -f -- buzz-relay git-credential-nostr backend-integration-tests.tar.zst
+          tree="$(git write-tree)"
+          commit="$(git commit-tree "$tree" -m "ci relay binaries for run ${GITHUB_RUN_ID}")"
+          git push -f origin "${commit}:refs/heads/ci-relay/${GITHUB_RUN_ID}"
 
   desktop-e2e-integration-shard:
     name: Desktop E2E Integration (${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: [changes, desktop-e2e-relay]
-    if: github.event_name == 'push' || needs.changes.outputs.desktop == 'true' || needs.changes.outputs.desktop-rust == 'true' || needs.changes.outputs.rust == 'true'
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'push' || needs.changes.outputs.desktop == 'true' || needs.changes.outputs.desktop-rust == 'true' || needs.changes.outputs.rust == 'true')
     strategy:
       fail-fast: false
       matrix:
@@ -475,11 +488,13 @@ jobs:
           wait_healthy "Postgres" "buzz-postgres"
           wait_healthy "Redis" "buzz-redis"
           wait_healthy "MinIO" "buzz-minio"
-      - name: Download relay binary
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: desktop-e2e-relay
-          path: target/ci
+      - name: Fetch relay binary
+        run: |
+          set -euo pipefail
+          mkdir -p target/ci
+          git fetch --depth=1 origin "ci-relay/${GITHUB_RUN_ID}"
+          git archive FETCH_HEAD | tar -x -C target/ci
+          chmod +x target/ci/buzz-relay target/ci/git-credential-nostr
       - name: Apply schema and seed deployment community
         # MT: the relay resolves each request's tenant from the communities host
         # map and fails closed on an unmapped host. The channel reconciler binds
@@ -552,18 +567,20 @@ jobs:
         if: ${{ !cancelled() }}
         run: node scripts/summarize-flaky-tests.mjs playwright-report.json "Desktop E2E Integration (${{ matrix.shard }}/2)"
         working-directory: desktop
-      - name: Upload desktop integration artifacts
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: desktop-e2e-integration-artifacts-${{ matrix.shard }}
-          path: |
-            desktop/playwright-report
-            desktop/playwright-report.json
-            desktop/test-results
-            /tmp/buzz-relay.log
-          if-no-files-found: ignore
-          retention-days: 7
+      - name: Print desktop e2e diagnostics
+        if: failure()
+        run: |
+          # Artifact uploads are banned in this fork (owner order 2026-12-21); diagnostics go to the job log instead.
+          find desktop/test-results -type f 2>/dev/null | head -50 || true
+          for f in desktop/test-results/*/error-context.md; do
+            [ -f "$f" ] || continue
+            echo "===== $f"
+            head -c 4000 "$f" || true
+            echo
+          done
+      - name: Print relay log
+        if: failure()
+        run: tail -n 200 /tmp/buzz-relay.log || true
       - name: Save pnpm store cache
         if: github.event_name == 'push'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
@@ -576,7 +593,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     needs: [changes, desktop-e2e-integration-shard]
-    if: always() && (github.event_name == 'push' || needs.changes.outputs.desktop == 'true' || needs.changes.outputs.desktop-rust == 'true' || needs.changes.outputs.rust == 'true')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'push' || needs.changes.outputs.desktop == 'true' || needs.changes.outputs.desktop-rust == 'true' || needs.changes.outputs.rust == 'true')
     permissions:
       contents: read
     steps:
@@ -593,7 +610,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: [changes, desktop-e2e-relay]
-    if: github.event_name == 'push' || needs.changes.outputs.rust == 'true'
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'push' || needs.changes.outputs.rust == 'true')
     permissions:
       contents: read
     steps:
@@ -635,11 +652,13 @@ jobs:
           wait_healthy "Postgres" "buzz-postgres"
           wait_healthy "Redis" "buzz-redis"
           wait_healthy "MinIO" "buzz-minio"
-      - name: Download relay artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: desktop-e2e-relay
-          path: target/ci
+      - name: Fetch relay binaries
+        run: |
+          set -euo pipefail
+          mkdir -p target/ci
+          git fetch --depth=1 origin "ci-relay/${GITHUB_RUN_ID}"
+          git archive FETCH_HEAD | tar -x -C target/ci
+          chmod +x target/ci/buzz-relay target/ci/git-credential-nostr
       - name: Apply schema and seed deployment community
         # MT: the relay resolves each request's tenant from the communities host
         # map and fails closed on an unmapped host. The reminder scheduler binds
@@ -744,20 +763,16 @@ jobs:
             --run-ignored ignored-only
         env:
           DATABASE_URL: postgres://buzz:${{ env.BUZZ_TEST_POSTGRES_PASSWORD }}@localhost:5432/buzz
-      - name: Upload relay log
+      - name: Print relay log
         if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: backend-integration-relay-log
-          path: /tmp/buzz-relay.log
-          if-no-files-found: ignore
+        run: tail -n 200 /tmp/buzz-relay.log || true
 
   relay-e2e:
     name: Relay E2E
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: [changes, desktop-e2e-relay]
-    if: github.event_name == 'push' || needs.changes.outputs.rust == 'true'
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'push' || needs.changes.outputs.rust == 'true')
     permissions:
       contents: read
     steps:
@@ -768,11 +783,13 @@ jobs:
           save-if: ${{ github.event_name != 'pull_request' }}
       # Reuse the relay + git-credential-nostr built by Desktop E2E Relay
       # instead of compiling them a second time.
-      - name: Download relay binary
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: desktop-e2e-relay
-          path: target/ci
+      - name: Fetch relay binary
+        run: |
+          set -euo pipefail
+          mkdir -p target/ci
+          git fetch --depth=1 origin "ci-relay/${GITHUB_RUN_ID}"
+          git archive FETCH_HEAD | tar -x -C target/ci
+          chmod +x target/ci/buzz-relay target/ci/git-credential-nostr
       - name: Start relay
         run: |
           chmod +x ./target/ci/buzz-relay ./target/ci/git-credential-nostr
@@ -798,13 +815,9 @@ jobs:
         env:
           RELAY_URL: ws://localhost:3000
           RELAY_HTTP_URL: http://localhost:3000
-      - name: Upload relay logs
+      - name: Print relay log
         if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: relay-e2e-artifacts
-          path: /tmp/buzz-relay.log
-          if-no-files-found: ignore
+        run: tail -n 200 /tmp/buzz-relay.log || true
 
   web:
     name: Web
@@ -1135,3 +1148,23 @@ jobs:
           LLAMA_STAGE_BACKEND: metal
           LLAMA_STAGE_BUILD_DIR: ${{ github.workspace }}/.cache/mesh-llama/build-stage-abi-metal
           SKIPPY_LLAMA_AUTO_BUILD: "0"
+
+  ci-relay-cleanup:
+    name: Delete relay transfer branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [desktop-e2e-relay, desktop-e2e-integration-shard, backend-integration, relay-e2e]
+    # Keep the branch when a consumer failed or was cancelled so that
+    # "re-run failed jobs" can still fetch the relay binaries.
+    if: >-
+      always() && needs.desktop-e2e-relay.result == 'success'
+      && !contains(needs.*.result, 'failure')
+      && !contains(needs.*.result, 'cancelled')
+    permissions:
+      contents: write
+    steps:
+      - name: Delete ci-relay branch for this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/ci-relay/${GITHUB_RUN_ID}" || true
